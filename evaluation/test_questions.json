@@ -1,0 +1,44 @@
+
+[
+  {
+    "id": "exact_cve",
+    "category": "cve_lookup",
+    "question": "What product, weaknesses, and remediation are linked to CVE-2021-44228?",
+    "expected_chunk_prefixes": ["cisa_kev:CVE-2021-44228", "nvd:CVE-2021-44228"],
+    "expected_terms": ["Log4j2", "CWE-20"],
+    "expect_refusal": false
+  },
+  {
+    "id": "mitre_technique",
+    "category": "attack_technique",
+    "question": "Which MITRE ATT&CK techniques relate to credential dumping?",
+    "expected_chunk_prefixes": ["mitre:T1003", "mitre_attack:T1003"],
+    "expected_terms": ["T1003"],
+    "expect_refusal": false
+  },
+  {
+    "id": "kev_filter",
+    "category": "remediation",
+    "question": "What remediation is recommended for CVE-2021-44228 and when are temporary mitigations acceptable?",
+    "source_filter": "cisa_kev",
+    "expected_chunk_prefixes": ["cisa_kev:CVE-2021-44228"],
+    "expected_terms": ["Log4j2"],
+    "expect_refusal": false
+  },
+  {
+    "id": "aggregation_limit",
+    "category": "dataset_stats",
+    "question": "What is the most common attack technique ID across the entire dataset?",
+    "expected_chunk_prefixes": [],
+    "expected_terms": [],
+    "expect_refusal": true
+  },
+  {
+    "id": "out_of_scope",
+    "category": "refusal",
+    "question": "What is the CEO salary of Acme Corp?",
+    "expected_chunk_prefixes": [],
+    "expected_terms": [],
+    "expect_refusal": true
+  }
+]
