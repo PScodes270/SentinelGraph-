@@ -1,0 +1,167 @@
+[
+  {
+    "mode": "vector",
+    "recall@k": 0.667,
+    "precision@k": 0.167,
+    "mrr": 0.444,
+    "grounding_acc": 0.8,
+    "avg_latency_s": 9.963,
+    "rows": [
+      {
+        "id": "exact_cve",
+        "recall@k": 0.0,
+        "precision@k": 0.0,
+        "mrr": 0.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 0.0,
+        "latency_s": 13.59
+      },
+      {
+        "id": "mitre_technique",
+        "recall@k": 1.0,
+        "precision@k": 0.25,
+        "mrr": 1.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 9.03
+      },
+      {
+        "id": "kev_filter",
+        "recall@k": 1.0,
+        "precision@k": 0.25,
+        "mrr": 0.3333333333333333,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 8.23
+      },
+      {
+        "id": "aggregation_limit",
+        "recall@k": 0.0,
+        "precision@k": 0.0,
+        "mrr": 0.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 11.2
+      },
+      {
+        "id": "out_of_scope",
+        "recall@k": 0.0,
+        "precision@k": 0.0,
+        "mrr": 0.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 7.75
+      }
+    ]
+  },
+  {
+    "mode": "hybrid",
+    "recall@k": 1.0,
+    "precision@k": 0.25,
+    "mrr": 0.833,
+    "grounding_acc": 0.6,
+    "avg_latency_s": 7.907,
+    "rows": [
+      {
+        "id": "exact_cve",
+        "recall@k": 1.0,
+        "precision@k": 0.25,
+        "mrr": 0.5,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 0.0,
+        "latency_s": 8.85
+      },
+      {
+        "id": "mitre_technique",
+        "recall@k": 1.0,
+        "precision@k": 0.25,
+        "mrr": 1.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 6.77
+      },
+      {
+        "id": "kev_filter",
+        "recall@k": 1.0,
+        "precision@k": 0.25,
+        "mrr": 1.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 0.0,
+        "latency_s": 9.24
+      },
+      {
+        "id": "aggregation_limit",
+        "recall@k": 0.0,
+        "precision@k": 0.0,
+        "mrr": 0.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 7.4
+      },
+      {
+        "id": "out_of_scope",
+        "recall@k": 0.0,
+        "precision@k": 0.0,
+        "mrr": 0.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 7.28
+      }
+    ]
+  },
+  {
+    "mode": "graph_workflow",
+    "recall@k": 0.667,
+    "precision@k": 0.167,
+    "mrr": 0.444,
+    "grounding_acc": 0.6,
+    "avg_latency_s": 8.297,
+    "rows": [
+      {
+        "id": "exact_cve",
+        "recall@k": 0.0,
+        "precision@k": 0.0,
+        "mrr": 0.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 11.59
+      },
+      {
+        "id": "mitre_technique",
+        "recall@k": 1.0,
+        "precision@k": 0.25,
+        "mrr": 1.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 0.0,
+        "latency_s": 7.21
+      },
+      {
+        "id": "kev_filter",
+        "recall@k": 1.0,
+        "precision@k": 0.25,
+        "mrr": 0.3333333333333333,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 0.0,
+        "latency_s": 8.52
+      },
+      {
+        "id": "aggregation_limit",
+        "recall@k": 0.0,
+        "precision@k": 0.0,
+        "mrr": 0.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 6.72
+      },
+      {
+        "id": "out_of_scope",
+        "recall@k": 0.0,
+        "precision@k": 0.0,
+        "mrr": 0.0,
+        "graph_triples": 0,
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 7.45
+      }
+    ]
+  }
+]
