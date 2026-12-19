@@ -11,7 +11,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from graph.ui_graph import extract_neighborhood, load_threat_graph, render_subgraph_html
+from graph.ui_graph import (
+    extract_neighborhood,
+    get_neighbors,
+    load_threat_graph,
+    render_subgraph_html,
+    resolve_seeds,
+)
 from rag.workflow import build_workflow
 
 RESULTS_PATH = PROJECT_ROOT / "evaluation" / "results.json"
@@ -53,7 +59,7 @@ with st.sidebar:
     st.header("Controls")
     example_queries = [
         "What product, weaknesses, and remediation are linked to CVE-2021-44228?",
-        "Which MITRE ATT&CK techniques relate to credential dumping?",
+        "Which MITRE ATT&CK techniques are associated with T1003 (OS Credential Dumping)?",
         "What is the CEO salary of Acme Corp?",
     ]
     picked = st.selectbox("Sample queries", [""] + example_queries)
@@ -85,7 +91,11 @@ query = st.text_input(
 if st.button("Run Investigation", type="primary") and query.strip():
     app = get_app()
     with st.spinner("Retrieving chunks & graph context, generating, and verifying evidence..."):
-        st.session_state["result"] = app.invoke({"question": query.strip()})
+        res = app.invoke({"question": query.strip()})
+    st.session_state["result"] = res
+    seeds = res.get("seed_nodes") or []
+    st.session_state["hop_history"] = list(seeds[:1])
+    st.session_state["active_node"] = seeds[0] if seeds else None
 
 result = st.session_state.get("result")
 if result:
@@ -122,31 +132,62 @@ if result:
                 st.text(c.get("text", ""))
 
     with tab_graph:
-        graph = get_graph()
+        graph, graph_path = get_graph()
         raw_graph_ctx = result.get("graph_context") or "No graph context."
 
         if graph is None:
-            st.info("Persisted NetworkX graph file not found; showing raw graph context.")
+            st.warning("No persisted NetworkX graph file matched `GRAPH_CANDIDATES`; showing raw text.")
             st.text(raw_graph_ctx)
         else:
-            ctrl_col1, ctrl_col2 = st.columns([1, 2])
-            with ctrl_col1:
-                hops = st.slider("Traversal hops", min_value=1, max_value=2, value=1)
-            with ctrl_col2:
-                focus_options = seed_nodes if seed_nodes else list(graph.nodes())[:25]
-                focus_node = st.selectbox("Traverse from node", options=focus_options) if focus_options else None
+            st.caption(f"Graph loaded: `{graph_path}` ({graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges)")
 
-            active_seeds = [focus_node] if focus_node else seed_nodes
-            sub, edges = extract_neighborhood(graph, active_seeds, hops=hops)
-            graph_html = render_subgraph_html(sub, active_seeds, height_px=460)
+            resolved_seeds = resolve_seeds(graph, seed_nodes)
+            if "hop_history" not in st.session_state:
+                st.session_state["hop_history"] = [str(resolved_seeds[0])] if resolved_seeds else []
+            if "active_node" not in st.session_state or st.session_state["active_node"] not in graph:
+                st.session_state["active_node"] = resolved_seeds[0] if resolved_seeds else next(iter(graph.nodes()), None)
+
+            ctrl1, ctrl2, ctrl3 = st.columns([1, 2, 1])
+            with ctrl1:
+                hops = st.slider("Hops", min_value=1, max_value=2, value=1)
+            with ctrl2:
+                candidates = list(dict.fromkeys([str(n) for n in resolved_seeds] + st.session_state["hop_history"] + list(str(n) for n in list(graph.nodes())[:30])))
+                current_node = st.selectbox(
+                    "Current node",
+                    options=candidates,
+                    index=candidates.index(str(st.session_state["active_node"])) if str(st.session_state["active_node"]) in candidates else 0,
+                )
+                st.session_state["active_node"] = current_node
+            with ctrl3:
+                if st.button("Step Back") and len(st.session_state["hop_history"]) > 1:
+                    st.session_state["hop_history"].pop()
+                    st.session_state["active_node"] = st.session_state["hop_history"][-1]
+                    st.rerun()
+
+            neighbors = get_neighbors(graph, current_node)
+            hop_col1, hop_col2 = st.columns([3, 1])
+            with hop_col1:
+                next_hop = st.selectbox("Hop to connected node (CWE / product / CVE / technique)", options=[""] + neighbors)
+            with hop_col2:
+                if st.button("Hop") and next_hop:
+                    st.session_state["active_node"] = next_hop
+                    st.session_state["hop_history"].append(next_hop)
+                    st.rerun()
+
+            st.caption("Trail: " + " → ".join(st.session_state["hop_history"]))
+
+            sub, edges, matched_seeds = extract_neighborhood(graph, [current_node], hops=hops)
+            graph_html = render_subgraph_html(sub, matched_seeds, height_px=460)
 
             if graph_html:
                 st_html(graph_html, height=480, scrolling=True)
             else:
-                st.caption("Install `pyvis` in `sentinelgraph` for interactive canvas rendering; showing triples below.")
+                st.warning("PyVis is not installed in this Python env (`pip install pyvis`). Showing edge table below.")
 
             if edges:
                 st.dataframe(edges, use_container_width=True, hide_index=True)
+            else:
+                st.info("No edges found around this node at the selected hop depth.")
 
             with st.expander("Raw graph context passed to LLM"):
                 st.text(raw_graph_ctx)
