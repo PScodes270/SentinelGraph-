@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import pickle
@@ -11,44 +10,66 @@ GRAPH_CANDIDATES = [
     Path("data/graph/threat_graph.pkl"),
     Path("data/processed/threat_graph.pkl"),
     Path("data/threat_graph.pkl"),
+    Path("graph/threat_graph.pkl"),
 ]
 
 
-def load_threat_graph(project_root: Path) -> nx.MultiDiGraph | nx.Graph | None:
+def load_threat_graph(project_root: Path) -> tuple[nx.Graph | None, str | None]:
     for rel in GRAPH_CANDIDATES:
         path = project_root / rel
         if path.exists():
             with path.open("rb") as f:
                 obj = pickle.load(f)
             if isinstance(obj, (nx.Graph, nx.MultiGraph)):
-                return obj
-            if isinstance(obj, dict) and "graph" in obj:
-                return obj["graph"]
-    return None
+                return obj, str(path)
+            if isinstance(obj, dict):
+                for key in ("graph", "G", "threat_graph"):
+                    if isinstance(obj.get(key), (nx.Graph, nx.MultiGraph)):
+                        return obj[key], str(path)
+    return None, None
 
 
-def _resolve_seeds(graph: nx.Graph, seed_nodes: list[str]) -> list[str]:
+def resolve_seeds(graph: nx.Graph, seed_nodes: list[str]) -> list[str]:
     resolved: list[str] = []
     node_map = {str(n).lower(): n for n in graph.nodes()}
-    for s in seed_nodes:
+
+    for raw in seed_nodes:
+        s = str(raw).strip()
+        if not s:
+            continue
         if s in graph:
             resolved.append(s)
-        elif str(s).lower() in node_map:
-            resolved.append(node_map[str(s).lower()])
+        elif s.lower() in node_map:
+            resolved.append(node_map[s.lower()])
         else:
-            # Fuzzy fallback for prefixes like CVE-2021-44228 vs VULN:CVE-2021-44228
-            matches = [n for n in graph.nodes() if str(s).lower() in str(n).lower()]
-            resolved.extend(matches[:3])
+            suffix_matches = [
+                n for n in graph.nodes()
+                if str(n).lower().endswith(f":{s.lower()}") or s.lower() in str(n).lower()
+            ]
+            resolved.extend(suffix_matches[:5])
+
     return list(dict.fromkeys(resolved))
+
+
+def get_neighbors(graph: nx.Graph, node: Any) -> list[str]:
+    if node not in graph:
+        return []
+    nbrs: list[Any] = []
+    if graph.is_directed():
+        nbrs.extend(graph.successors(node))
+        nbrs.extend(graph.predecessors(node))
+    else:
+        nbrs.extend(graph.neighbors(node))
+    return sorted({str(n) for n in nbrs if n != node})
 
 
 def extract_neighborhood(
     graph: nx.Graph,
     seed_nodes: list[str],
     hops: int = 1,
-    max_edges: int = 80,
-) -> tuple[nx.MultiDiGraph | nx.Graph, list[dict[str, str]]]:
-    seeds = _resolve_seeds(graph, seed_nodes)
+    max_edges: int = 100,
+) -> tuple[nx.Graph, list[dict[str, str]], list[str]]:
+    seeds = resolve_seeds(graph, seed_nodes)
     visited = set(seeds)
     frontier = set(seeds)
 
@@ -57,9 +78,11 @@ def extract_neighborhood(
         for n in frontier:
             if n not in graph:
                 continue
-            next_frontier.update(graph.successors(n) if graph.is_directed() else graph.neighbors(n))
             if graph.is_directed():
+                next_frontier.update(graph.successors(n))
                 next_frontier.update(graph.predecessors(n))
+            else:
+                next_frontier.update(graph.neighbors(n))
         next_frontier -= visited
         visited |= next_frontier
         frontier = next_frontier
@@ -68,8 +91,7 @@ def extract_neighborhood(
     edges: list[dict[str, str]] = []
 
     if isinstance(sub, (nx.MultiDiGraph, nx.MultiGraph)):
-        edge_iter = sub.edges(keys=True, data=True)
-        for u, v, _, data in edge_iter:
+        for u, v, _, data in sub.edges(keys=True, data=True):
             rel = str(data.get("relation") or data.get("label") or data.get("type") or "RELATED_TO")
             edges.append({"source": str(u), "relation": rel, "target": str(v)})
             if len(edges) >= max_edges:
@@ -81,7 +103,7 @@ def extract_neighborhood(
             if len(edges) >= max_edges:
                 break
 
-    return sub, edges
+    return sub, edges, [str(n) for n in seeds]
 
 
 def render_subgraph_html(
@@ -97,10 +119,16 @@ def render_subgraph_html(
     if sub.number_of_nodes() == 0:
         return None
 
-    net = Network(height=f"{height_px}px", width="100%", directed=sub.is_directed(), bgcolor="#111318", font_color="#E6EDF3")
+    net = Network(
+        height=f"{height_px}px",
+        width="100%",
+        directed=sub.is_directed(),
+        bgcolor="#111318",
+        font_color="#E6EDF3",
+    )
     net.barnes_hut(gravity=-2500, central_gravity=0.25, spring_length=140)
 
-    seed_set = set(_resolve_seeds(sub, seed_nodes))
+    seed_set = set(resolve_seeds(sub, seed_nodes))
     color_map = {
         "cve": "#EF4444",
         "vuln": "#EF4444",
@@ -115,7 +143,7 @@ def render_subgraph_html(
         label = str(node)
         prefix = label.split(":", 1)[0].lower()
         color = "#F97316" if node in seed_set else next((c for k, c in color_map.items() if k in prefix), "#22C55E")
-        size = 26 if node in seed_set else 16
+        size = 28 if node in seed_set else 16
         title = "<br>".join(f"<b>{k}</b>: {v}" for k, v in attrs.items()) or label
         net.add_node(label, label=label, title=title, color=color, size=size)
 
