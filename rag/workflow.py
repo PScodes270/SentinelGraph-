@@ -62,7 +62,23 @@ def retrieve_node(state: SentinelState) -> dict[str, Any]:
         "graph_context": graph_res["graph_context"],
         "seed_nodes": graph_res["seed_nodes"],
     }
+import re
+from retrieval.hybrid_search import HybridRetriever
+from retrieval.reranker import rerank_candidates
 
+_HYBRID_RETRIEVER: HybridRetriever | None = None
+_CVE_SPACE_RE = re.compile(r"\bcve[\s_-]?(\d{4})[\s_-]?(\d{4,7})\b", re.IGNORECASE)
+
+
+def normalize_query_ids(query: str) -> str:
+    return _CVE_SPACE_RE.sub(lambda m: f"CVE-{m.group(1)}-{m.group(2)}", query)
+
+
+def get_hybrid_retriever() -> HybridRetriever:
+    global _HYBRID_RETRIEVER
+    if _HYBRID_RETRIEVER is None:
+        _HYBRID_RETRIEVER = HybridRetriever()
+    return _HYBRID_RETRIEVER
 
 def generate_node(state: SentinelState) -> dict[str, Any]:
     """Generate a grounded draft answer from chunks + graph facts."""
