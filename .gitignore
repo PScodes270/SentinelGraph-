@@ -23,3 +23,7 @@ data/processed/*.npy
 
 .env
 .env.*
+
+# Local datasets & scratch eval files
+data/
+evaluation/test_equations.json

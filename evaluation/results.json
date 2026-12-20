@@ -4,8 +4,8 @@
     "recall@k": 0.667,
     "precision@k": 0.167,
     "mrr": 0.444,
-    "grounding_acc": 0.8,
-    "avg_latency_s": 9.963,
+    "grounding_acc": 0.4,
+    "avg_latency_s": 9.824,
     "rows": [
       {
         "id": "exact_cve",
@@ -14,7 +14,7 @@
         "mrr": 0.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 0.0,
-        "latency_s": 13.59
+        "latency_s": 13.34
       },
       {
         "id": "mitre_technique",
@@ -23,7 +23,7 @@
         "mrr": 1.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 1.0,
-        "latency_s": 9.03
+        "latency_s": 9.55
       },
       {
         "id": "kev_filter",
@@ -31,8 +31,8 @@
         "precision@k": 0.25,
         "mrr": 0.3333333333333333,
         "graph_triples": 0,
-        "grounded_or_refusal_ok": 1.0,
-        "latency_s": 8.23
+        "grounded_or_refusal_ok": 0.0,
+        "latency_s": 7.93
       },
       {
         "id": "aggregation_limit",
@@ -40,8 +40,8 @@
         "precision@k": 0.0,
         "mrr": 0.0,
         "graph_triples": 0,
-        "grounded_or_refusal_ok": 1.0,
-        "latency_s": 11.2
+        "grounded_or_refusal_ok": 0.0,
+        "latency_s": 11.94
       },
       {
         "id": "out_of_scope",
@@ -50,7 +50,7 @@
         "mrr": 0.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 1.0,
-        "latency_s": 7.75
+        "latency_s": 6.36
       }
     ]
   },
@@ -59,8 +59,8 @@
     "recall@k": 1.0,
     "precision@k": 0.25,
     "mrr": 0.833,
-    "grounding_acc": 0.6,
-    "avg_latency_s": 7.907,
+    "grounding_acc": 0.4,
+    "avg_latency_s": 8.915,
     "rows": [
       {
         "id": "exact_cve",
@@ -69,7 +69,7 @@
         "mrr": 0.5,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 0.0,
-        "latency_s": 8.85
+        "latency_s": 9.56
       },
       {
         "id": "mitre_technique",
@@ -78,7 +78,7 @@
         "mrr": 1.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 1.0,
-        "latency_s": 6.77
+        "latency_s": 7.6
       },
       {
         "id": "kev_filter",
@@ -87,7 +87,7 @@
         "mrr": 1.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 0.0,
-        "latency_s": 9.24
+        "latency_s": 8.04
       },
       {
         "id": "aggregation_limit",
@@ -95,8 +95,8 @@
         "precision@k": 0.0,
         "mrr": 0.0,
         "graph_triples": 0,
-        "grounded_or_refusal_ok": 1.0,
-        "latency_s": 7.4
+        "grounded_or_refusal_ok": 0.0,
+        "latency_s": 11.65
       },
       {
         "id": "out_of_scope",
@@ -105,26 +105,26 @@
         "mrr": 0.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 1.0,
-        "latency_s": 7.28
+        "latency_s": 7.73
       }
     ]
   },
   {
     "mode": "graph_workflow",
-    "recall@k": 0.667,
-    "precision@k": 0.167,
-    "mrr": 0.444,
-    "grounding_acc": 0.6,
-    "avg_latency_s": 8.297,
+    "recall@k": 1.0,
+    "precision@k": 0.25,
+    "mrr": 1.0,
+    "grounding_acc": 1.0,
+    "avg_latency_s": 7.287,
     "rows": [
       {
         "id": "exact_cve",
-        "recall@k": 0.0,
-        "precision@k": 0.0,
-        "mrr": 0.0,
+        "recall@k": 1.0,
+        "precision@k": 0.25,
+        "mrr": 1.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 1.0,
-        "latency_s": 11.59
+        "latency_s": 8.42
       },
       {
         "id": "mitre_technique",
@@ -132,17 +132,17 @@
         "precision@k": 0.25,
         "mrr": 1.0,
         "graph_triples": 0,
-        "grounded_or_refusal_ok": 0.0,
-        "latency_s": 7.21
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 7.57
       },
       {
         "id": "kev_filter",
         "recall@k": 1.0,
         "precision@k": 0.25,
-        "mrr": 0.3333333333333333,
+        "mrr": 1.0,
         "graph_triples": 0,
-        "grounded_or_refusal_ok": 0.0,
-        "latency_s": 8.52
+        "grounded_or_refusal_ok": 1.0,
+        "latency_s": 6.69
       },
       {
         "id": "aggregation_limit",
@@ -151,7 +151,7 @@
         "mrr": 0.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 1.0,
-        "latency_s": 6.72
+        "latency_s": 7.57
       },
       {
         "id": "out_of_scope",
@@ -160,7 +160,7 @@
         "mrr": 0.0,
         "graph_triples": 0,
         "grounded_or_refusal_ok": 1.0,
-        "latency_s": 7.45
+        "latency_s": 6.18
       }
     ]
   }
