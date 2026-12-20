@@ -27,3 +27,4 @@ data/processed/*.npy
 # Local datasets & scratch eval files
 data/
 evaluation/test_equations.json
+lib/
