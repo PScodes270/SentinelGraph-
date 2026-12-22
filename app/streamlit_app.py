@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -57,6 +56,7 @@ def _is_refusal(answer: str) -> bool:
 st.session_state.setdefault("hops", 1)
 st.session_state.setdefault("hop_history", [])
 st.session_state.setdefault("active_node", None)
+st.session_state.setdefault("last_seeds", ())
 st.session_state.setdefault("uploaded_logs_by_id", {})
 
 with st.sidebar:
@@ -124,6 +124,7 @@ with left_col:
         seeds = res.get("seed_nodes") or []
         st.session_state["hop_history"] = list(seeds[:1])
         st.session_state["active_node"] = seeds[0] if seeds else None
+        st.session_state["last_seeds"] = tuple(str(s) for s in seeds)
 
     result = st.session_state.get("result")
 
@@ -176,6 +177,12 @@ with right_col:
         st.info("Run an investigation on the left to visualize matched CTI/IOC entities.")
     else:
         resolved_seeds = resolve_seeds(graph, seed_nodes)
+        current_seeds_sig = tuple(str(s) for s in seed_nodes)
+        if st.session_state.get("last_seeds") != current_seeds_sig:
+            st.session_state["last_seeds"] = current_seeds_sig
+            st.session_state["hop_history"] = list(resolved_seeds[:1])
+            st.session_state["active_node"] = resolved_seeds[0] if resolved_seeds else None
+
         if not resolved_seeds:
             st.info("No graph entities matched this query or uploaded log IOCs.")
             if raw_graph_ctx:
