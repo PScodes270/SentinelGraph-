@@ -19,28 +19,15 @@ from graph.ui_graph import (
     render_subgraph_html,
     resolve_seeds,
 )
+from ingestion.log_loader import extract_log_seeds, parse_uploaded_logs
 from rag.workflow import build_workflow
 
 RESULTS_PATH = PROJECT_ROOT / "evaluation" / "results.json"
 
 st.set_page_config(
-    page_title="SentinelGraph — CTI RAG",
+    page_title="SentinelGraph v2.0 — CTI & Log RAG",
     page_icon="🛡️",
     layout="wide",
-)
-
-# Trim outer Streamlit padding so the 50/50 split feels spacious
-st.markdown(
-    """
-    <style>
-        .block-container {
-            padding-top: 1.2rem;
-            padding-bottom: 1.5rem;
-            max-width: 100%;
-        }
-    </style>
-    """,
-    unsafe_allow_html=True,
 )
 
 
@@ -67,33 +54,72 @@ def _is_refusal(answer: str) -> bool:
     return any(m in text for m in markers)
 
 
-# --- Sidebar: Sample Queries Only ---
+st.session_state.setdefault("hops", 1)
+st.session_state.setdefault("hop_history", [])
+st.session_state.setdefault("active_node", None)
+st.session_state.setdefault("uploaded_logs_by_id", {})
+
 with st.sidebar:
     st.header("Controls")
     example_queries = [
         "What product, weaknesses, and remediation are linked to CVE-2021-44228?",
-        "Which MITRE ATT&CK techniques are associated with T1003 (OS Credential Dumping), and what mitigations or related CVEs show up in the retrieved context?",
+        "Show suspicious login attempts and identify related MITRE ATT&CK techniques.",
+        "Which source IP or host had repeated failed logins or short-lived process bursts?",
         "What is the CEO salary of Acme Corp?",
     ]
     picked = st.selectbox("Sample queries", [""] + example_queries)
+    st.caption("v1.0 KB stays untouched; uploaded logs are scoped to this session.")
 
-# --- Exact 50/50 Vertical Split ---
-left_half, right_half = st.columns([1, 1], gap="large")
+left_col, right_col = st.columns([1.0, 1.0], gap="large")
 
-with left_half:
-    st.title("🛡️ SentinelGraph")
-    st.caption("Local CTI RAG • Qdrant + NetworkX + Ollama (llama3.2:3b) + LangGraph")
+with left_col:
+    st.title("🛡️ SentinelGraph v2.0")
+    st.caption("CTI Knowledge Base (KEV/NVD/ATT&CK) + Session-Scoped Company Log Correlation")
+
+    uploaded = st.file_uploader(
+        "Upload company security logs",
+        type=["jsonl", "json", "csv", "txt"],
+        help="Parsed as events + time windows in memory; never added to Qdrant KB.",
+    )
+
+    active_log_chunks: list[dict] = []
+    active_upload_id: str | None = None
+    if uploaded is not None:
+        upload_id, events, windows = parse_uploaded_logs(uploaded.name, uploaded.getvalue())
+        st.session_state["uploaded_logs_by_id"][upload_id] = {
+            "filename": uploaded.name,
+            "events": events,
+            "windows": windows,
+        }
+        active_upload_id = upload_id
+        active_log_chunks = windows + events
+        seeds_preview = extract_log_seeds(events)
+        st.caption(
+            f"Loaded `{uploaded.name}` (`{upload_id}`) — {len(events)} events, "
+            f"{len(windows)} windows, IOC seeds: {', '.join(seeds_preview) or 'none'}"
+        )
+
+    scope_options = ["kb_only"] + (["correlated", "logs_only"] if active_log_chunks else [])
+    scope = st.radio("Retrieval scope", scope_options, horizontal=True)
+    if not active_log_chunks:
+        st.caption("Upload a log file to unlock `correlated` and `logs_only` scopes.")
 
     query = st.text_input(
-        "Ask a threat intelligence question",
+        "Ask a threat intelligence or log investigation question",
         value=picked if picked else "",
-        placeholder="e.g., What product, weaknesses, and remediation are linked to CVE-2021-44228?",
+        placeholder="e.g., Show suspicious login attempts and identify related MITRE ATT&CK techniques.",
     )
 
     if st.button("Run Investigation", type="primary") and query.strip():
         app = get_app()
-        with st.spinner("Retrieving chunks & graph context, generating, and verifying evidence..."):
-            res = app.invoke({"question": query.strip()})
+        with st.spinner("Retrieving evidence, correlating graph, generating, and verifying..."):
+            res = app.invoke(
+                {
+                    "question": query.strip(),
+                    "scope": scope,
+                    "uploaded_chunks": active_log_chunks,
+                }
+            )
         st.session_state["result"] = res
         seeds = res.get("seed_nodes") or []
         st.session_state["hop_history"] = list(seeds[:1])
@@ -108,14 +134,14 @@ with left_half:
         answer_text = result.get("final_answer") or ""
         refused = _is_refusal(answer_text)
 
-        st_col1, st_col2 = st.columns([2.4, 1])
+        st_col1, st_col2 = st.columns([2.2, 1])
         with st_col1:
             if refused:
-                st.info(f"Out of Scope / Refused — {reason or 'No grounded evidence in KB.'}")
+                st.info(f"Out of Scope / Refused — {reason or 'No grounded evidence.'}")
             elif verified:
-                st.success(f"Verified: True — {reason}")
+                st.success(f"Verified ({result.get('scope', scope)}) — {reason}")
             else:
-                st.warning(f"Verified: False (Fallback route) — {reason}")
+                st.warning(f"Unverified / Fallback — {reason}")
         with st_col2:
             st.metric("Graph Seed Nodes", len(seed_nodes))
             if seed_nodes:
@@ -124,62 +150,45 @@ with left_half:
         st.subheader("Answer")
         st.markdown(answer_text)
 
-        st.subheader("Retrieved Chunks")
+        st.divider()
+        st.subheader("Retrieved Chunks & Logs")
         chunks = result.get("chunks") or []
         if not chunks:
-            st.info("No vector chunks retrieved.")
+            st.info("No chunks or log windows retrieved.")
         for idx, c in enumerate(chunks, start=1):
             with st.expander(f"{idx}. [{c.get('source')}] {c.get('chunk_id')} (score={c.get('score', 0):.4f})"):
                 st.write(f"**Title:** {c.get('title')}")
                 st.text(c.get("text", ""))
     else:
-        st.info("Enter a question and click **Run Investigation**.")
+        st.info("Upload optional logs or run a query to inspect grounded evidence and graph correlation.")
 
-    st.divider()
-    st.subheader("Day 13 Benchmark Snapshot")
-    if RESULTS_PATH.exists():
-        summaries = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
-        st.dataframe(
-            [
-                {
-                    "mode": s["mode"],
-                    "recall@4": s["recall@k"],
-                    "mrr": s["mrr"],
-                    "grounding": s["grounding_acc"],
-                    "latency_s": s["avg_latency_s"],
-                }
-                for s in summaries
-            ],
-            use_container_width=True,
-            hide_index=True,
-        )
-
-with right_half:
-    graph, graph_path = get_graph()
+with right_col:
+    st.subheader("Knowledge Graph Explorer")
+    graph, _ = get_graph()
     result = st.session_state.get("result")
     seed_nodes = (result.get("seed_nodes") or []) if result else []
-    raw_graph_ctx = (result.get("graph_context") or "No graph context.") if result else ""
-
-    st.subheader("Knowledge Graph")
+    raw_graph_ctx = (result.get("graph_context") or "") if result else ""
 
     if graph is None:
         st.warning("No persisted NetworkX graph file found.")
-        if raw_graph_ctx:
-            st.text(raw_graph_ctx)
     elif not result:
-        st.caption(f"{graph.number_of_nodes()} nodes • {graph.number_of_edges()} edges")
-        st.info("Run an investigation on the left to load the interactive graph here.")
+        st.caption(f"Graph ready: {graph.number_of_nodes()} nodes • {graph.number_of_edges()} edges")
+        st.info("Run an investigation on the left to visualize matched CTI/IOC entities.")
     else:
         resolved_seeds = resolve_seeds(graph, seed_nodes)
-        if "hop_history" not in st.session_state:
-            st.session_state["hop_history"] = [str(resolved_seeds[0])] if resolved_seeds else []
-        if "active_node" not in st.session_state or st.session_state["active_node"] not in graph:
-            st.session_state["active_node"] = resolved_seeds[0] if resolved_seeds else next(iter(graph.nodes()), None)
+        if not resolved_seeds:
+            st.info("No graph entities matched this query or uploaded log IOCs.")
+            if raw_graph_ctx:
+                st.text(raw_graph_ctx)
+        else:
+            if st.session_state["active_node"] not in graph:
+                st.session_state["active_node"] = resolved_seeds[0]
 
-        with st.expander("Traversal Controls", expanded=False):
             c1, c2, c3 = st.columns([1, 2, 1])
             with c1:
-                hops = st.slider("Hops", min_value=1, max_value=2, value=1)
+                st.session_state["hops"] = st.slider(
+                    "Hops", min_value=1, max_value=2, value=int(st.session_state["hops"])
+                )
             with c2:
                 candidates = list(
                     dict.fromkeys(
@@ -216,24 +225,38 @@ with right_half:
                     st.session_state["hop_history"].append(next_hop)
                     st.rerun()
 
-            st.caption("Trail: " + (" → ".join(st.session_state["hop_history"]) or "None"))
+            sub, edges, matched_seeds = extract_neighborhood(
+                graph, [current_node], hops=int(st.session_state["hops"])
+            )
+            graph_html = render_subgraph_html(sub, matched_seeds, height_px=540)
+            if graph_html:
+                st_html(graph_html, height=560, scrolling=True)
+            else:
+                st.warning("PyVis is not installed (`pip install pyvis`).")
 
-        # Defaults when Traversal Controls is collapsed
-        if "hops" not in locals():
-            hops = 1
-            current_node = str(st.session_state["active_node"])
+            with st.expander(f"Connected Edges ({len(edges)}) & Raw Graph Context"):
+                if edges:
+                    st.dataframe(edges, use_container_width=True, hide_index=True)
+                st.text(raw_graph_ctx)
 
-        st.caption("🟠 Seed  🔴 CVE  🟡 CWE  🔵 Product/Vendor  🟣 MITRE")
-
-        sub, edges, matched_seeds = extract_neighborhood(graph, [current_node], hops=hops)
-        graph_html = render_subgraph_html(sub, matched_seeds, height_px=740)
-
-        if graph_html:
-            st_html(graph_html, height=760, scrolling=True)
-        else:
-            st.warning("PyVis is not installed in this Python env (`pip install pyvis`).")
-
-        with st.expander(f"Edges ({len(edges)}) & Raw Graph Context"):
-            if edges:
-                st.dataframe(edges, use_container_width=True, hide_index=True)
-            st.text(raw_graph_ctx)
+st.divider()
+st.subheader("v1.0 Benchmark Snapshot (Frozen Baseline)")
+if RESULTS_PATH.exists():
+    summaries = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
+    st.dataframe(
+        [
+            {
+                "Mode": s["mode"],
+                "Recall@4": s["recall@k"],
+                "Precision@4": s.get("precision@k"),
+                "MRR": s["mrr"],
+                "Grounding / Refusal": s["grounding_acc"],
+                "Avg Latency (s)": s["avg_latency_s"],
+            }
+            for s in summaries
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
+else:
+    st.info("No `evaluation/results.json` found yet.")
