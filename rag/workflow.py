@@ -1,10 +1,11 @@
+
 from __future__ import annotations
 
 import argparse
 import re
 import sys
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from ollama import chat
@@ -14,38 +15,21 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from graph.graph_retriever import retrieve_graph_context
+from ingestion.log_loader import extract_log_seeds
 from retrieval.hybrid_search import HybridRetriever
+from retrieval.log_retriever import search_uploaded_logs
 from retrieval.reranker import rerank_candidates
-from retrieval.vector_search import DEFAULT_COLLECTION, DEFAULT_QDRANT_PATH
 
 OLLAMA_MODEL = "llama3.2:3b"
+ScopeType = Literal["kb_only", "logs_only", "correlated"]
 
 SYSTEM_PROMPT = """You are SentinelGraph, a careful Cyber Threat Intelligence & Investigation Assistant.
-Answer the user's question using ONLY the provided threat intelligence text chunks and knowledge graph facts.
+Answer the user's question using ONLY the provided threat intelligence text chunks, uploaded log events/windows, and knowledge graph facts.
 If the provided context does not contain enough evidence to answer accurately, state that clearly instead of guessing.
-Include inline source tags like [chunk_id] (for example, [cisa_kev:CVE-2021-44228#chunk_0]) when citing text chunks."""
+Include inline source tags like [chunk_id] or [upload:...] when citing text chunks or logs."""
 
-_CVE_SPACE_RE = re.compile(r"\bcve[\s_-]?(\d{4})[\s_-]?(\d{4,7})\b", re.IGNORECASE)
-_CVE_EXACT_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
-_TECH_EXACT_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b", re.IGNORECASE)
-_REFUSAL_MARKERS = (
-    "most common",
-    "across the entire dataset",
-    "how many total",
-    "count of all",
-)
 _HYBRID_RETRIEVER: HybridRetriever | None = None
-
-
-class SentinelState(TypedDict):
-    question: str
-    chunks: list[dict[str, Any]]
-    graph_context: str
-    seed_nodes: list[str]
-    draft_answer: str
-    verified: bool
-    verification_reason: str
-    final_answer: str
+_CVE_SPACE_RE = re.compile(r"\bcve[\s_-]?(\d{4})[\s_-]?(\d{4,7})\b", re.IGNORECASE)
 
 
 def normalize_query_ids(query: str) -> str:
@@ -55,74 +39,92 @@ def normalize_query_ids(query: str) -> str:
 def get_hybrid_retriever() -> HybridRetriever:
     global _HYBRID_RETRIEVER
     if _HYBRID_RETRIEVER is None:
-        _HYBRID_RETRIEVER = HybridRetriever(
-            qdrant_path=DEFAULT_QDRANT_PATH,
-            collection_name=DEFAULT_COLLECTION,
-        )
+        _HYBRID_RETRIEVER = HybridRetriever()
     return _HYBRID_RETRIEVER
 
 
-def _extract_query_ids(normalized_query: str) -> list[str]:
-    ids = [m.upper() for m in _CVE_EXACT_RE.findall(normalized_query)]
-    ids.extend(m.upper() for m in _TECH_EXACT_RE.findall(normalized_query))
-    return list(dict.fromkeys(ids))
+class SentinelState(TypedDict, total=False):
+    question: str
+    scope: ScopeType
+    uploaded_chunks: list[dict[str, Any]]
+    chunks: list[dict[str, Any]]
+    graph_context: str
+    seed_nodes: list[str]
+    draft_answer: str
+    verified: bool
+    verification_reason: str
+    final_answer: str
 
 
-def _pin_exact_id_chunks(
-    candidates: list[dict[str, Any]],
-    query_ids: list[str],
-    top_k: int,
-) -> list[dict[str, Any]]:
-    if not query_ids or not candidates:
-        return candidates[:top_k]
+def _retrieve_kb_chunks(question: str, top_k: int = 4) -> list[dict[str, Any]]:
+    retriever = get_hybrid_retriever()
+    candidates = retriever.hybrid_search(query=question, top_k=12)
 
+    id_matches = re.findall(r"\b(?:CVE-\d{4}-\d{4,7}|T\d{4}(?:\.\d{3})?)\b", question, re.IGNORECASE)
     pinned: list[dict[str, Any]] = []
-    remaining: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    if id_matches:
+        upper_ids = {m.upper() for m in id_matches}
+        for c in candidates:
+            cid = str(c.get("chunk_id") or "")
+            if any(tok in cid.upper() for tok in upper_ids) and cid not in seen_ids:
+                pinned.append(c)
+                seen_ids.add(cid)
 
-    for chunk in candidates:
-        cid = str(chunk.get("chunk_id") or "")
-        text = str(chunk.get("text") or "")
-        title = str(chunk.get("title") or "")
-        haystack = f"{cid} {title} {text}".upper()
-        if any(qid in haystack for qid in query_ids) and cid not in seen_ids:
-            pinned.append(chunk)
-            seen_ids.add(cid)
-        else:
-            remaining.append(chunk)
+    reranked = rerank_candidates(question, candidates, top_k=top_k) if candidates else []
+    merged = pinned + [c for c in reranked if str(c.get("chunk_id") or "") not in seen_ids]
+    return merged[:top_k]
 
-    for chunk in remaining:
-        cid = str(chunk.get("chunk_id") or "")
-        if cid not in seen_ids:
-            pinned.append(chunk)
-            seen_ids.add(cid)
-        if len(pinned) >= top_k:
-            break
 
-    return pinned[:top_k]
+def _merge_graph_contexts(results: list[dict[str, Any]]) -> tuple[list[str], str]:
+    seeds: list[str] = []
+    seen_seeds: set[str] = set()
+    blocks: list[str] = []
+    seen_blocks: set[str] = set()
+
+    for r in results:
+        for s in r.get("seed_nodes") or []:
+            if s not in seen_seeds:
+                seen_seeds.add(s)
+                seeds.append(s)
+        ctx = (r.get("graph_context") or "").strip()
+        if ctx and "No direct graph relationships" not in ctx and ctx not in seen_blocks:
+            seen_blocks.add(ctx)
+            blocks.append(ctx)
+
+    return seeds, ("\n\n".join(blocks) if blocks else "No direct graph relationships found.")
 
 
 def retrieve_node(state: SentinelState) -> dict[str, Any]:
-    """Retrieve hybrid chunks (with exact-ID pinning + reranking) and graph relationships."""
-    raw_question = state["question"]
-    normalized_question = normalize_query_ids(raw_question)
-    query_ids = _extract_query_ids(normalized_question)
+    """Retrieve KB chunks, uploaded log chunks, and graph context based on scope."""
+    scope: ScopeType = state.get("scope") or "kb_only"
+    uploaded_chunks = state.get("uploaded_chunks") or []
+    question = normalize_query_ids(state["question"])
 
-    retriever = get_hybrid_retriever()
-    candidates = retriever.hybrid_search(
-        query=normalized_question,
-        top_k=16,
-        candidate_k=24,
-    )
+    log_hits: list[dict[str, Any]] = []
+    if scope in ("logs_only", "correlated") and uploaded_chunks:
+        log_hits = search_uploaded_logs(question, uploaded_chunks, top_k=4)
 
-    reranked = rerank_candidates(query=normalized_question, candidates=candidates, top_k=8) if candidates else []
-    chunks = _pin_exact_id_chunks(reranked, query_ids=query_ids, top_k=4)
+    if scope == "logs_only":
+        chunks = log_hits
+    elif scope == "correlated":
+        kb_hits = _retrieve_kb_chunks(question, top_k=3)
+        chunks = (log_hits[:3] + kb_hits)[:6]
+    else:
+        chunks = _retrieve_kb_chunks(question, top_k=4)
 
-    graph_res = retrieve_graph_context(normalized_question)
+    graph_inputs = [retrieve_graph_context(question)]
+    log_seeds = extract_log_seeds(log_hits or uploaded_chunks)
+    for seed in log_seeds[:4]:
+        if seed.lower() not in question.lower():
+            graph_inputs.append(retrieve_graph_context(seed))
+
+    seed_nodes, graph_context = _merge_graph_contexts(graph_inputs)
     return {
+        "scope": scope,
         "chunks": chunks,
-        "graph_context": graph_res["graph_context"],
-        "seed_nodes": graph_res["seed_nodes"],
+        "graph_context": graph_context,
+        "seed_nodes": seed_nodes,
     }
 
 
@@ -131,15 +133,16 @@ def generate_node(state: SentinelState) -> dict[str, Any]:
     chunk_blocks = [
         f"[Source {i}] chunk_id={c.get('chunk_id')} | source={c.get('source')} | title={c.get('title')}\n"
         f"{c.get('text', '')}"
-        for i, c in enumerate(state["chunks"], start=1)
+        for i, c in enumerate(state.get("chunks") or [], start=1)
     ]
     chunks_text = "\n\n---\n\n".join(chunk_blocks) if chunk_blocks else "No text chunks retrieved."
 
     user_prompt = (
-        f"Knowledge Graph Relationships:\n{state['graph_context']}\n\n"
-        f"Retrieved Text Chunks:\n{chunks_text}\n\n"
+        f"Scope: {state.get('scope') or 'kb_only'}\n"
+        f"Knowledge Graph Relationships:\n{state.get('graph_context', '')}\n\n"
+        f"Retrieved Text Chunks & Logs:\n{chunks_text}\n\n"
         f"Question: {state['question']}\n\n"
-        "Write a concise, evidence-grounded answer citing exact [chunk_id] tags."
+        "Write a concise, evidence-grounded answer citing exact [chunk_id] or [upload:...] tags."
     )
 
     response = chat(
@@ -158,53 +161,40 @@ def generate_node(state: SentinelState) -> dict[str, Any]:
 
 
 def verify_evidence_node(state: SentinelState) -> dict[str, Any]:
-    """Evidence check before returning the answer."""
-    question_lower = (state.get("question") or "").lower()
+    """Verify citations against KB chunks, uploaded log IDs, or graph context."""
     answer = (state.get("draft_answer") or "").strip()
     chunks = state.get("chunks") or []
     graph_context = state.get("graph_context") or ""
 
-    if any(marker in question_lower for marker in _REFUSAL_MARKERS):
-        return {
-            "verified": False,
-            "verification_reason": "Dataset-wide aggregation is not supported by top-K retrieval.",
-        }
-
     has_chunks = len(chunks) > 0
     has_graph_facts = "No direct graph relationships" not in graph_context
     has_citation = any(
-        (c.get("chunk_id") and c["chunk_id"] in answer) for c in chunks
-    )
+        (c.get("chunk_id") and str(c["chunk_id"]) in answer) for c in chunks
+    ) or ("upload:" in answer)
 
     if not has_chunks and not has_graph_facts:
         return {
             "verified": False,
-            "verification_reason": "No supporting text chunks or graph relationships were retrieved.",
+            "verification_reason": "No supporting text chunks, logs, or graph relationships were retrieved.",
         }
     if not answer:
         return {
             "verified": False,
             "verification_reason": "Model returned an empty answer.",
         }
-    if has_citation:
+    if has_citation or has_graph_facts:
         return {
             "verified": True,
-            "verification_reason": "Supported by retrieved [chunk_id] citation.",
-        }
-    if has_graph_facts:
-        return {
-            "verified": True,
-            "verification_reason": "Supported by graph relationships.",
+            "verification_reason": "Supported by retrieved chunk/log citation and/or graph relationships.",
         }
 
     return {
         "verified": False,
-        "verification_reason": "Draft answer did not include a verifiable [chunk_id] citation.",
+        "verification_reason": "Draft answer did not include a verifiable [chunk_id] or [upload:...] citation.",
     }
 
 
 def route_after_verification(state: SentinelState) -> str:
-    """Conditional edge: route to final_answer or fallback based on verification."""
     return "finalize" if state.get("verified") else "fallback"
 
 
@@ -215,7 +205,7 @@ def finalize_node(state: SentinelState) -> dict[str, Any]:
 def fallback_node(state: SentinelState) -> dict[str, Any]:
     reason = state.get("verification_reason", "Insufficient evidence.")
     safe_msg = (
-        f"I couldn't verify sufficient evidence in the local threat intelligence dataset "
+        f"I couldn't verify sufficient evidence in the active scope "
         f"to answer this confidently.\nReason: {reason}\n\n"
         f"Draft response (unverified):\n{state.get('draft_answer', '')}"
     )
@@ -253,12 +243,19 @@ if __name__ == "__main__":
         default="What product, weaknesses, and remediation are linked to CVE-2021-44228?",
         help="Question to run through the workflow",
     )
+    parser.add_argument(
+        "--scope",
+        choices=["kb_only", "logs_only", "correlated"],
+        default="kb_only",
+        help="Retrieval scope (default: kb_only)",
+    )
     args = parser.parse_args()
 
     app = build_workflow()
-    result = app.invoke({"question": args.query})
+    result = app.invoke({"question": args.query, "scope": args.scope, "uploaded_chunks": []})
 
     print("Question:", result["question"])
+    print("Scope:", result.get("scope", args.scope))
     print("Seed nodes:", result["seed_nodes"])
     print(f"Verified: {result['verified']} ({result['verification_reason']})")
     print("\nFinal Answer:\n" + result["final_answer"])
