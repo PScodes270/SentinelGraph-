@@ -95,26 +95,52 @@ def _merge_graph_contexts(results: list[dict[str, Any]]) -> tuple[list[str], str
     return seeds, ("\n\n".join(blocks) if blocks else "No direct graph relationships found.")
 
 
+def _dedupe_chunks(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for c in chunks:
+        cid = str(c.get("chunk_id") or "")
+        key = cid or repr(c.get("text", ""))
+        if key not in seen:
+            seen.add(key)
+            deduped.append(c)
+    return deduped
+
+
 def retrieve_node(state: SentinelState) -> dict[str, Any]:
     """Retrieve KB chunks, uploaded log chunks, and graph context based on scope."""
     scope: ScopeType = state.get("scope") or "kb_only"
     uploaded_chunks = state.get("uploaded_chunks") or []
     question = normalize_query_ids(state["question"])
 
-    log_hits: list[dict[str, Any]] = []
-    if scope in ("logs_only", "correlated") and uploaded_chunks:
-        log_hits = search_uploaded_logs(question, uploaded_chunks, top_k=4)
+    if scope == "kb_only":
+        chunks = _dedupe_chunks(_retrieve_kb_chunks(question, top_k=4))
+        graph_res = retrieve_graph_context(question)
+        return {
+            "scope": scope,
+            "chunks": chunks,
+            "graph_context": graph_res["graph_context"],
+            "seed_nodes": graph_res["seed_nodes"],
+        }
+
+    log_hits = _dedupe_chunks(search_uploaded_logs(question, uploaded_chunks, top_k=4)) if uploaded_chunks else []
+    log_seeds = extract_log_seeds(log_hits)
 
     if scope == "logs_only":
-        chunks = log_hits
-    elif scope == "correlated":
-        kb_hits = _retrieve_kb_chunks(question, top_k=3)
-        chunks = (log_hits[:3] + kb_hits)[:6]
-    else:
-        chunks = _retrieve_kb_chunks(question, top_k=4)
+        graph_inputs = [retrieve_graph_context(seed) for seed in log_seeds[:4]]
+        seed_nodes, graph_context = _merge_graph_contexts(graph_inputs)
+        return {
+            "scope": scope,
+            "chunks": log_hits,
+            "graph_context": graph_context,
+            "seed_nodes": seed_nodes,
+        }
+
+    # scope == "correlated"
+    kb_hits = _retrieve_kb_chunks(question, top_k=3)
+    chunks = _dedupe_chunks(log_hits[:3] + kb_hits)[:6]
 
     graph_inputs = [retrieve_graph_context(question)]
-    log_seeds = extract_log_seeds(log_hits or uploaded_chunks)
     for seed in log_seeds[:4]:
         if seed.lower() not in question.lower():
             graph_inputs.append(retrieve_graph_context(seed))
@@ -126,7 +152,6 @@ def retrieve_node(state: SentinelState) -> dict[str, Any]:
         "graph_context": graph_context,
         "seed_nodes": seed_nodes,
     }
-
 
 def generate_node(state: SentinelState) -> dict[str, Any]:
     """Generate a grounded draft answer from chunks + graph facts."""
